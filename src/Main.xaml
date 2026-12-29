@@ -1,0 +1,102 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Background="#17131F" TextElement.FontFamily="Segoe UI, Nirmala UI" TextElement.Foreground="#F1EDF7" TextElement.FontSize="14">
+  <Grid.Resources>
+    <Style x:Key="Flat" TargetType="Button">
+      <Setter Property="Foreground" Value="#D6CFE3"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Padding" Value="10,8"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="B" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}" BorderThickness="1.5" BorderBrush="Transparent">
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#2E2640"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="#FF8A5B"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource Flat}">
+      <Setter Property="Background" Value="#FF8A5B"/>
+      <Setter Property="Foreground" Value="#2A1410"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="18,10"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="B" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}" BorderThickness="1.5" BorderBrush="Transparent">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#FFA07A"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="#F1EDF7"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Menu" TargetType="ContextMenu">
+      <Setter Property="Foreground" Value="#F1EDF7"/>
+      <Setter Property="FontFamily" Value="Segoe UI, Nirmala UI"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="ContextMenu">
+          <Border Background="#2A2239" BorderBrush="#463A5E" BorderThickness="1" CornerRadius="9" Padding="5"><ItemsPresenter/></Border>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+    <Style x:Key="MenuRow" TargetType="MenuItem">
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="MenuItem">
+          <Border x:Name="B" Background="Transparent" CornerRadius="6" Padding="12,7,26,7"><ContentPresenter ContentSource="Header"/></Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="B" Property="Background" Value="#40345A"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+  </Grid.Resources>
+  <Grid.ColumnDefinitions>
+    <ColumnDefinition x:Name="SideCol" Width="220"/>
+    <ColumnDefinition Width="*"/>
+  </Grid.ColumnDefinitions>
+
+  <DockPanel x:Name="Side" Background="#211B2E">
+    <DockPanel DockPanel.Dock="Top" x:Name="DragBar" Background="Transparent" Height="46">
+      <Button x:Name="CompactBtn" Style="{StaticResource Flat}" DockPanel.Dock="Left" Margin="8,6,2,6" Width="42" HorizontalContentAlignment="Center" Padding="4"
+              FontFamily="Segoe MDL2 Assets" Content="&#xE700;" ToolTip="তালিকা ছোট/বড় করুন" AutomationProperties.Name="তালিকা ছোট বা বড় করুন"/>
+      <Image x:Name="Logo" Width="24" Height="24" Margin="4,0,4,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+      <TextBlock x:Name="Title" Text="OneDeck" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" Margin="4,0"/>
+    </DockPanel>
+    <StackPanel DockPanel.Dock="Bottom" Margin="8,6,10,10">
+      <Button x:Name="KeepBtn" Style="{StaticResource Flat}" Foreground="#FFC65C" ToolTip="ব্রাউজার বন্ধ করলেও যেন লগইন থাকে" AutomationProperties.Name="লগইন ধরে রাখুন"/>
+      <Button x:Name="CloudBtn" Style="{StaticResource Flat}" ToolTip="Gmail দিয়ে লগইন ও সিঙ্ক" AutomationProperties.Name="Gmail দিয়ে লগইন ও সিঙ্ক"/>
+      <Button x:Name="AddBtn" Style="{StaticResource Flat}" ToolTip="নতুন প্রোফাইল" AutomationProperties.Name="নতুন প্রোফাইল"/>
+      <Button x:Name="BackupBtn" Style="{StaticResource Flat}" ToolTip="ব্যাকআপ ও রিস্টোর" AutomationProperties.Name="ব্যাকআপ ও রিস্টোর"/>
+    </StackPanel>
+    <Grid DockPanel.Dock="Top" Margin="8,2,10,6">
+      <TextBox x:Name="Search" Background="#17131F" Foreground="#F1EDF7" CaretBrush="#F1EDF7" BorderBrush="#463A5E" Padding="8,6" FontSize="13" AutomationProperties.Name="প্রোফাইল খুঁজুন"/>
+      <TextBlock x:Name="SearchHint" Text="প্রোফাইল খুঁজুন" Foreground="#ADA3C0" FontSize="13" Margin="12,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+    </Grid>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel x:Name="List" Margin="8,2,10,2"/>
+    </ScrollViewer>
+  </DockPanel>
+
+  <Grid Grid.Column="1" x:Name="Content" Background="#17131F">
+    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440" Margin="24">
+      <TextBlock x:Name="EmptyTitle" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <TextBlock x:Name="EmptyText" Foreground="#ADA3C0" TextWrapping="Wrap" Margin="0,10,0,20" LineHeight="23"/>
+      <Button x:Name="EmptyBtn" Style="{StaticResource Primary}" HorizontalAlignment="Left"/>
+    </StackPanel>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6">
+      <Button x:Name="MinBtn" Style="{StaticResource Flat}" FontFamily="Segoe MDL2 Assets" FontSize="10" Content="&#xE921;" Width="42" HorizontalContentAlignment="Center" AutomationProperties.Name="মিনিমাইজ"/>
+      <Button x:Name="MaxBtn" Style="{StaticResource Flat}" FontFamily="Segoe MDL2 Assets" FontSize="10" Content="&#xE922;" Width="42" HorizontalContentAlignment="Center" AutomationProperties.Name="ম্যাক্সিমাইজ"/>
+      <Button x:Name="CloseBtn" Style="{StaticResource Flat}" FontFamily="Segoe MDL2 Assets" FontSize="10" Content="&#xE8BB;" Width="42" HorizontalContentAlignment="Center" AutomationProperties.Name="বন্ধ করুন"/>
+    </StackPanel>
+  </Grid>
+</Grid>
