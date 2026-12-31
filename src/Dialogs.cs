@@ -10,9 +10,8 @@ namespace OneDeck
 {
     static class Dialogs
     {
-        static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(0xAD, 0xA3, 0xC0));
-        static readonly Brush Field = new SolidColorBrush(Color.FromRgb(0x17, 0x13, 0x1F));
-        static readonly Brush Line = new SolidColorBrush(Color.FromRgb(0x55, 0x48, 0x70));
+        static Brush Get(string key) { return (Brush)Application.Current.Resources[key]; }
+        static Brush Muted { get { return Get("Muted"); } }
 
         class Shell
         {
@@ -25,12 +24,12 @@ namespace OneDeck
             s.Win = new Window
             {
                 Owner = owner, Title = "OneDeck", Width = 430, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
-                Topmost = true, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = new SolidColorBrush(Color.FromRgb(0x21, 0x1B, 0x2E)),
-                Foreground = new SolidColorBrush(Color.FromRgb(0xF1, 0xED, 0xF7)), FontFamily = new FontFamily("Segoe UI, Nirmala UI"), FontSize = 14
+                Topmost = true, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Get("Popup"),
+                Foreground = Get("Ink"), FontFamily = new FontFamily("Segoe UI, Nirmala UI"), FontSize = 14
             };
             s.Body = new StackPanel { Margin = new Thickness(22, 18, 22, 20) };
             s.Body.Children.Add(new TextBlock { Text = head, FontSize = 19, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-            s.Err = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x8F, 0x8F)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
+            s.Err = new TextBlock { Foreground = Get("Err"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
             s.Ok = new Button { Content = ok, Style = (Style)res["Primary"], IsDefault = true };
             var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
             if (cancel != null) row.Children.Add(new Button { Content = cancel, Style = (Style)res["Flat"], IsCancel = true, Padding = new Thickness(16, 10, 16, 10), Margin = new Thickness(0, 0, 8, 0) });
@@ -46,6 +45,7 @@ namespace OneDeck
         {
             s.Body.Children.Add(s.Err); s.Body.Children.Add((UIElement)s.Win.Tag);
             s.Win.SourceInitialized += delegate { Native.DarkTitle(new System.Windows.Interop.WindowInteropHelper(s.Win).Handle); };
+            s.Win.Loaded += delegate { Theme.FadeIn((UIElement)s.Win.Content, 180); };
             return s.Win.ShowDialog() == true;
         }
 
@@ -59,7 +59,7 @@ namespace OneDeck
 
         static T Input<T>(Shell s, T c, string name) where T : Control
         {
-            c.Background = Field; c.Foreground = s.Win.Foreground; c.BorderBrush = Line; c.Padding = new Thickness(8, 7, 8, 7);
+            c.Background = Get("Field"); c.Foreground = s.Win.Foreground; c.BorderBrush = Get("PopupLine"); c.Padding = new Thickness(8, 7, 8, 7);
             AutomationProperties.SetName(c, name); s.Body.Children.Add(c); return c;
         }
 
@@ -75,7 +75,7 @@ namespace OneDeck
         {
             var s = Make(owner, res, isNew ? "নতুন প্রোফাইল" : "প্রোফাইল সেটিংস", isNew ? "বানান" : "সেভ করুন", "বাতিল");
             Label(s, "নাম", null);
-            var name = Input(s, new TextBox { Text = p.Name, CaretBrush = Brushes.White, MaxLength = 60 }, "নাম");
+            var name = Input(s, new TextBox { Text = p.Name, CaretBrush = Get("Ink"), MaxLength = 60 }, "নাম");
 
             Label(s, "রং", null);
             string color = p.Color;
@@ -92,16 +92,16 @@ namespace OneDeck
             s.Body.Children.Add(colors);
 
             Label(s, "শুরুর ওয়েবসাইট (না দিলেও চলবে)", null);
-            var url = Input(s, new TextBox { Text = p.StartUrl, CaretBrush = Brushes.White }, "শুরুর ওয়েবসাইট");
+            var url = Input(s, new TextBox { Text = p.StartUrl, CaretBrush = Get("Ink") }, "শুরুর ওয়েবসাইট");
 
             Label(s, "প্রক্সি (না দিলেও চলবে)", "যেমন socks5://1.2.3.4:1080। VPN এক্সটেনশন ব্যবহার করলে খালি রাখুন।");
-            var proxy = Input(s, new TextBox { Text = p.Proxy, CaretBrush = Brushes.White }, "প্রক্সি");
+            var proxy = Input(s, new TextBox { Text = p.Proxy, CaretBrush = Get("Ink") }, "প্রক্সি");
 
             ComboBox browser = null;
             if (isNew)
             {
                 Label(s, "ব্রাউজার ইঞ্জিন", null);
-                browser = new ComboBox { ItemsSource = Store.Browsers(), DisplayMemberPath = "Name", SelectedIndex = 0, Padding = new Thickness(8, 6, 8, 6) };
+                browser = new ComboBox { ItemsSource = Store.Browsers(), DisplayMemberPath = "Name", SelectedIndex = 0, Style = (Style)res["Combo"] };
                 AutomationProperties.SetName(browser, "ব্রাউজার ইঞ্জিন"); s.Body.Children.Add(browser);
             }
             s.Ok.Click += delegate
@@ -116,6 +116,34 @@ namespace OneDeck
             };
             s.Win.Loaded += delegate { name.Focus(); name.SelectAll(); };
             return Show(s);
+        }
+
+        // Sets the last day of work and how often the profile is due. True in all: the same number of days for every profile.
+        public static bool WorkRecord(Window owner, ResourceDictionary res, ProfileItem p, out bool all)
+        {
+            var s = Make(owner, res, p.Name + ": কাজের হিসাব", "সেভ করুন", "বাতিল");
+            s.Body.Children.Add(new TextBlock { Text = "প্রোফাইলটা এক মিনিট ব্যবহার করলে সেদিনের তারিখ নিজে থেকেই বসে যায়।", Foreground = Muted, TextWrapping = TextWrapping.Wrap, LineHeight = 22 });
+            var last = Work.Last(p);
+            Label(s, "শেষ কাজের তারিখ", "দিন-মাস-বছর, যেমন " + Work.Show(DateTime.Today) + "। খালি রাখলে হিসাব থাকবে না।");
+            var date = Input(s, new TextBox { Text = last == null ? "" : Work.Show(last.Value), CaretBrush = Get("Ink"), MaxLength = 10 }, "শেষ কাজের তারিখ");
+            Label(s, "কত দিন পরপর কাজ করবেন?", "যেমন ৭ দিলে নামের উপরে \"৫ দিন বাকি\" এভাবে দেখাবে। খালি রাখলে শুধু কত দিন আগে কাজ হয়েছে সেটা দেখাবে।");
+            var every = Input(s, new TextBox { Text = p.EveryDays > 0 ? Work.Bangla(p.EveryDays.ToString()) : "", CaretBrush = Get("Ink"), MaxLength = 3 }, "কত দিন পরপর");
+            var same = new CheckBox { Content = "সব প্রোফাইলে একই দিন রাখুন", Foreground = Get("Ink"), Margin = new Thickness(0, 14, 0, 0), VerticalContentAlignment = VerticalAlignment.Center };
+            s.Body.Children.Add(same);
+            s.Ok.Click += delegate
+            {
+                DateTime d = DateTime.Today; int n = 0;
+                string a = Work.Latin(date.Text.Trim()).Replace('/', '-').Replace('.', '-'), b = Work.Latin(every.Text.Trim());
+                if (a != "" && !DateTime.TryParseExact(a, "d-M-yyyy", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out d)) { Fail(s, "তারিখটা এভাবে লিখুন: " + Work.Show(DateTime.Today)); date.Focus(); return; }
+                if (a != "" && d > DateTime.Today) { Fail(s, "শেষ কাজের তারিখ আজকের পরে হতে পারে না।"); date.Focus(); return; }
+                if (b != "" && (!int.TryParse(b, out n) || n < 0 || n > 365)) { Fail(s, "দিনের সংখ্যা ১ থেকে ৩৬৫-এর মধ্যে দিন।"); every.Focus(); return; }
+                Work.Set(p, a == "" ? (DateTime?)null : d); p.EveryDays = n;
+                s.Win.DialogResult = true;
+            };
+            s.Win.Loaded += delegate { every.Focus(); every.SelectAll(); };
+            bool ok = Show(s);
+            all = ok && same.IsChecked == true;
+            return ok;
         }
 
         public static string Password(Window owner, ResourceDictionary res, bool create)
@@ -135,9 +163,9 @@ namespace OneDeck
             if (text != null) s.Body.Children.Add(new TextBlock { Foreground = Muted, TextWrapping = TextWrapping.Wrap, LineHeight = 22,
                 Text = text });
             Label(s, "পাসওয়ার্ড", null);
-            var a = Input(s, new PasswordBox { CaretBrush = Brushes.White }, "পাসওয়ার্ড");
+            var a = Input(s, new PasswordBox { CaretBrush = Get("Ink") }, "পাসওয়ার্ড");
             PasswordBox b = null;
-            if (create) { Label(s, "আবার লিখুন", null); b = Input(s, new PasswordBox { CaretBrush = Brushes.White }, "আবার লিখুন"); }
+            if (create) { Label(s, "আবার লিখুন", null); b = Input(s, new PasswordBox { CaretBrush = Get("Ink") }, "আবার লিখুন"); }
             s.Ok.Click += delegate
             {
                 if (create && a.Password.Length < 10) { Fail(s, "কমপক্ষে ১০ অক্ষর দিন।"); return; }

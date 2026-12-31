@@ -47,6 +47,13 @@ namespace OneDeck
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+        [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+        [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+        [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+
+        // Shows only the leftmost part of a window; 0 shows all of it again. Windows owns the region afterwards.
+        public static void ShowLeftPart(IntPtr hwnd, int width) { SetWindowRgn(hwnd, width == 0 ? IntPtr.Zero : CreateRectRgn(0, 0, width, 32000), true); }
         [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -88,6 +95,15 @@ namespace OneDeck
 
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         public static void DarkTitle(IntPtr hwnd) { int on = 1; DwmSetWindowAttribute(hwnd, 20, ref on, 4); }
+
+        [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint Size, Time; }
+        [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO i);
+        // Seconds since the mouse or keyboard was last touched.
+        public static double Idle()
+        {
+            var i = new LASTINPUTINFO { Size = 8 };
+            return GetLastInputInfo(ref i) ? unchecked((uint)Environment.TickCount - i.Time) / 1000.0 : 0;
+        }
 
         public static bool IsAbove(IntPtr upper, IntPtr lower)
         {
@@ -131,6 +147,13 @@ namespace OneDeck
             int l = target.Left - (vis.Left - outer.Left), t = target.Top - (vis.Top - outer.Top);
             int r = target.Right + (outer.Right - vis.Right), b = target.Bottom + (outer.Bottom - vis.Bottom);
             SetWindowPos(hwnd, IntPtr.Zero, l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNC);
+        }
+
+        public static RECT MonitorArea(IntPtr hwnd)
+        {
+            var i = new MONITORINFO(); i.Size = Marshal.SizeOf(typeof(MONITORINFO));
+            GetMonitorInfo(MonitorFromWindow(hwnd, 2), ref i);
+            return i.Monitor;
         }
 
         public static RECT WorkArea(IntPtr hwnd)

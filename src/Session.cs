@@ -25,7 +25,7 @@ namespace OneDeck
 
         static string BaseArgs(ProfileItem p)
         {
-            string a = "--user-data-dir=\"" + Store.DirOf(p) + "\" --no-first-run --no-default-browser-check --restore-last-session";
+            string a = "--user-data-dir=\"" + Store.DirOf(p) + "\" --no-first-run --no-default-browser-check --restore-last-session --disable-background-mode"; // no process left behind once it is switched off
             string proxy = Store.CleanProxy(p.Proxy);
             if (!string.IsNullOrEmpty(proxy)) a += " --proxy-server=\"" + proxy + "\"";
             return a;
@@ -37,6 +37,7 @@ namespace OneDeck
             Proc = FindRunning(Profile);
             if (Proc != null) return;
             HiddenBrowser.BringTabsBack(Profile);
+            AskWhereToSave();
 
             string a = BaseArgs(Profile) + string.Format(" --window-position={0},{1} --window-size={2},{3}", area.Left, area.Top, area.Width, area.Height);
 
@@ -44,6 +45,57 @@ namespace OneDeck
             if (Profile.Fresh && !string.IsNullOrEmpty(url)) a += " \"" + url + "\"";
             foreach (string id in Profile.PendingExtensions) a += " \"" + StoreUrl(id) + "\"";
             Proc = Process.Start(new ProcessStartInfo(Store.BrowserPath(Profile), a) { UseShellExecute = false });
+        }
+
+        // New profiles ask for a place and a name for every download. Once the browser holds a value of its own, the user's choice stands.
+        void AskWhereToSave()
+        {
+            string dir = Path.Combine(Store.DirOf(Profile), "Default"), file = Path.Combine(dir, "Preferences");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string before = File.Exists(file) ? File.ReadAllText(file) : "{}", after = WithDownloadPrompt(before);
+                if (after == before) return;
+                File.WriteAllText(file + ".new", after);
+                if (File.Exists(file)) File.Replace(file + ".new", file, null); else File.Move(file + ".new", file);
+            }
+            catch (IOException) { } // the browser still opens, just with its own default
+            catch (UnauthorizedAccessException) { }
+        }
+
+        // Adds the setting as text, because reading and rewriting the whole file could change its other numbers.
+        public static string WithDownloadPrompt(string json)
+        {
+            const string setting = "\"prompt_for_download\":true";
+            int depth = 0, first = -1, inside = -1;
+            string key = null, section = null;
+            for (int i = 0; i < json.Length; i++)
+            {
+                char c = json[i];
+                if (c == '"')
+                {
+                    int from = i + 1;
+                    for (i++; i < json.Length && json[i] != '"'; i++) if (json[i] == '\\') i++;
+                    if (i >= json.Length) return json;
+                    int next = i + 1;
+                    while (next < json.Length && char.IsWhiteSpace(json[next])) next++;
+                    if (next >= json.Length || json[next] != ':') continue;
+                    key = json.Substring(from, i - from);
+                    if (depth == 1) section = key;
+                    if (depth == 2 && section == "download" && key == "prompt_for_download") return json;
+                }
+                else if (c == '{' || c == '[')
+                {
+                    depth++;
+                    if (depth == 1) { if (c != '{') return json; first = i + 1; }
+                    if (depth == 2 && section == "download" && c == '{') inside = i + 1;
+                }
+                else if (c == '}' || c == ']') depth--;
+            }
+            if (first < 0 || depth != 0) return json; // not a file this understands
+            int at = inside >= 0 ? inside : first, look = at;
+            while (char.IsWhiteSpace(json[look])) look++;
+            return json.Insert(at, (inside >= 0 ? setting : "\"download\":{" + setting + "}") + (json[look] == '}' ? "" : ","));
         }
 
         // Asking the same profile to open a URL hands it to the browser that is already running.

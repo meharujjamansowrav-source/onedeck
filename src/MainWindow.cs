@@ -25,6 +25,11 @@ namespace OneDeck
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         readonly ResourceDictionary res;
         readonly StackPanel list;
+        readonly Border pill;      // the highlight behind the current profile
+        readonly TranslateTransform pillAt = new TranslateTransform();
+        readonly DockPanel side;
+        readonly Button modeBtn, themeBtn;
+        bool folding;
         readonly ColumnDefinition sideCol;
         readonly TextBlock title, emptyTitle, emptyText;
         readonly Button addBtn, backupBtn, emptyBtn, minBtn, keepBtn, cloudBtn;
@@ -35,6 +40,9 @@ namespace OneDeck
         IntPtr hwnd;
         string activeId;
         RECT? normalRect;          // set while maximized
+        RECT? peekFrom;            // set while the list is shown over a fullscreen page
+        readonly DispatcherTimer edge = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        readonly HashSet<IntPtr> unfitted = new HashSet<IntPtr>(); // second windows on their way back beside the list
         bool dialogOpen, busy, closing, browserMoving, hotkeys;
         bool leaving, comeBack;    // closed by the user, but still sending to Drive with no window showing
         bool syncing, signInAgain;
@@ -47,7 +55,8 @@ namespace OneDeck
         public MainWindow()
         {
             Title = "OneDeck"; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanResize;
-            MinWidth = 760; MinHeight = 480; Background = new SolidColorBrush(Color.FromRgb(0x17, 0x13, 0x1F));
+            MinWidth = 760; MinHeight = 480;
+            Theme.Find(data.Theme).Apply(); SetResourceReference(BackgroundProperty, "Base");
             WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(5), GlassFrameThickness = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(0) });
             using (var s = typeof(MainWindow).Assembly.GetManifestResourceStream("Main.xaml"))
             {
@@ -60,7 +69,10 @@ namespace OneDeck
                 keepBtn = (Button)f("KeepBtn"); cloudBtn = (Button)f("CloudBtn");
                 emptyTitle = (TextBlock)f("EmptyTitle"); emptyText = (TextBlock)f("EmptyText"); emptyBtn = (Button)f("EmptyBtn");
                 addBtn = (Button)f("AddBtn"); backupBtn = (Button)f("BackupBtn"); minBtn = (Button)f("MinBtn");
-                ((Button)f("CompactBtn")).Click += delegate { data.Compact = !data.Compact; Store.Save(data); Render(); UpdateLayout(); Dock(); };
+                pill = (Border)f("Pill"); pill.RenderTransform = pillAt; side = (DockPanel)f("Side");
+                modeBtn = (Button)f("ModeBtn"); themeBtn = (Button)f("ThemeBtn");
+                modeBtn.Click += delegate { SwitchMode(); }; themeBtn.Click += delegate { SwitchMode(); };
+                ((Button)f("CompactBtn")).Click += delegate { Fold(); };
                 ((FrameworkElement)f("DragBar")).MouseLeftButtonDown += OnDragBar;
                 ((Button)f("MaxBtn")).Click += delegate { ToggleMaximize(); };
                 ((Button)f("CloseBtn")).Click += delegate { Close(); };
@@ -94,6 +106,7 @@ namespace OneDeck
             Activated += delegate { RaiseBrowser(); Dispatcher.BeginInvoke(new Action(AfterActivated), DispatcherPriority.ApplicationIdle); };
             Closing += OnClosing;
             timer.Tick += delegate { Tick(); };
+            edge.Tick += delegate { EdgeTick(); };
             Loaded += delegate
             {
                 timer.Start(); Render(); Begin();
@@ -108,10 +121,15 @@ namespace OneDeck
         {
             bool c = data.Compact;
             sideCol.Width = new GridLength(c ? CompactWidth : WideWidth);
-            title.Visibility = logo.Visibility = c ? Visibility.Collapsed : Visibility.Visible;
+            modeBtn.Visibility = title.Visibility = logo.Visibility = c ? Visibility.Collapsed : Visibility.Visible;
             cloudBtn.Content = IconText("\uE753", c ? null : cloud == null ? "Gmail দিয়ে লগইন" : syncing ? "সিঙ্ক হচ্ছে..." : signInAgain ? "আবার লগইন করুন" : data.SyncError != null ? "সিঙ্ক বাকি আছে" : cloud.Email);
             bool warn = cloud != null && !syncing && (signInAgain || data.SyncError != null);
-            cloudBtn.Foreground = Brush(warn ? "#FFC65C" : "#D6CFE3");
+            cloudBtn.SetResourceReference(ForegroundProperty, warn ? "Warn" : "Soft");
+            // The narrow list has no room at the top, so the same button sits at the bottom there.
+            string glyph = Theme.Current.Light ? "\uE708" : "\uE706";
+            modeBtn.Content = glyph; themeBtn.Content = IconText(glyph, null);
+            themeBtn.Visibility = c ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var b in new[] { modeBtn, themeBtn }) { b.ToolTip = Theme.Current.Light ? "ডার্ক মোড" : "হোয়াইট মোড"; AutomationProperties.SetName(b, (string)b.ToolTip); }
             cloudBtn.ToolTip = warn ? data.SyncError ?? Cloud.Expired : cloud != null ? cloud.Email : "Gmail দিয়ে লগইন ও সিঙ্ক";
             keepBtn.Content = IconText("\uE72E", c ? null : "লগইন ধরে রাখুন");
             keepBtn.Visibility = Active != null && !Active.KeepsLogins() ? Visibility.Visible : Visibility.Collapsed;
@@ -147,8 +165,54 @@ namespace OneDeck
         {
             bool filter = ((FrameworkElement)search.Parent).Visibility == Visibility.Visible;
             list.Children.Clear();
-            for (int i = 0; i < data.Profiles.Count; i++) if (!filter || Matches(data.Profiles[i])) list.Children.Add(Row(data.Profiles[i], i));
+            int at = -1;
+            for (int i = 0; i < data.Profiles.Count; i++) if (!filter || Matches(data.Profiles[i]))
+            {
+                if (data.Profiles[i].Id == (activeId ?? data.LastId)) at = list.Children.Count;
+                list.Children.Add(Row(data.Profiles[i], i));
+            }
+            bool was = pill.Visibility == Visibility.Visible;
+            pill.Visibility = at < 0 ? Visibility.Collapsed : Visibility.Visible;
+            shownDay = DateTime.Today; pill.Height = RowHeight - 2;
+            if (at < 0) return;
+            if (was && Theme.Motion) pillAt.BeginAnimation(TranslateTransform.YProperty, Theme.Ease(at * RowHeight, 320));
+            else { pillAt.BeginAnimation(TranslateTransform.YProperty, null); pillAt.Y = at * RowHeight; }
         }
+        double RowHeight { get { return data.Compact ? 46 : 56; } } // the wide list has the work tag above the name
+
+        // The browser is a separate window and moves in one step, so only the list itself glides.
+        void Fold()
+        {
+            if (folding) return;
+            Action done = delegate { data.Compact = !data.Compact; Store.Save(data); Render(); UpdateLayout(); Dock(); };
+            if (!Theme.Motion) { done(); return; }
+            bool closing = !data.Compact;
+            if (!closing) done();
+            folding = true; side.HorizontalAlignment = HorizontalAlignment.Left;
+            var a = Theme.Ease(closing ? CompactWidth : WideWidth, 240); a.From = closing ? WideWidth : CompactWidth;
+            a.Completed += delegate { side.BeginAnimation(WidthProperty, null); side.HorizontalAlignment = HorizontalAlignment.Stretch; folding = false; if (closing) done(); };
+            side.BeginAnimation(WidthProperty, a);
+        }
+
+        // Fades from a picture of the old colors to the new ones.
+        void SwitchMode()
+        {
+            var t = Theme.Current.Light ? Theme.Dark : Theme.White;
+            var root = (Grid)Content; Image old = null;
+            if (Theme.Motion && root.ActualWidth > 0)
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                var shot = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth * dpi.DpiScaleX), (int)Math.Ceiling(root.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+                shot.Render(root); old = new Image { Source = shot, Stretch = Stretch.Fill, IsHitTestVisible = false }; Grid.SetColumnSpan(old, 2);
+            }
+            t.Apply(); data.Theme = t.Light ? "white" : "dark";
+            Store.Save(data); Render();
+            if (old == null) return;
+            root.Children.Add(old);
+            var a = Theme.Ease(0, 380); a.Completed += delegate { root.Children.Remove(old); };
+            old.BeginAnimation(OpacityProperty, a);
+        }
+
 
         static object IconText(string glyph, string text)
         {
@@ -174,7 +238,7 @@ namespace OneDeck
 
         Button Row(ProfileItem p, int index)
         {
-            bool open = sessions.ContainsKey(p.Id), active = p.Id == (activeId ?? data.LastId);
+            bool open = sessions.ContainsKey(p.Id) && !turningOff.Contains(p.Id), active = p.Id == (activeId ?? data.LastId);
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition());
@@ -182,28 +246,34 @@ namespace OneDeck
             string letter = Badge(p.Name);
             g.Children.Add(new Border
             {
-                Width = 28, Height = 28, CornerRadius = new CornerRadius(8), Background = Brush(p.Color), Opacity = open || active ? 1 : 0.55,
+                Width = 28, Height = 28, CornerRadius = new CornerRadius(8), Background = Brush(p.Color), Opacity = open || active ? 1 : 0.78,
                 Child = new TextBlock { Text = letter, Foreground = Brushes.White, FontSize = letter.Length > 2 ? 10.5 : letter.Length > 1 ? 12 : 14, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
             });
             if (!data.Compact)
             {
-                var name = new TextBlock { Text = p.Name, Margin = new Thickness(10, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-                if (active) { name.Foreground = Brushes.White; name.FontWeight = FontWeights.SemiBold; }
-                Grid.SetColumn(name, 1); g.Children.Add(name);
-                if (open)
-                {
-                    var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Brush("#5FD0B5"), VerticalAlignment = VerticalAlignment.Center, ToolTip = "চালু আছে" };
-                    Grid.SetColumn(dot, 2); g.Children.Add(dot);
-                }
+                var name = new TextBlock { Text = p.Name, TextTrimming = TextTrimming.CharacterEllipsis };
+                if (active) { name.SetResourceReference(TextBlock.ForegroundProperty, "Ink"); name.FontWeight = FontWeights.SemiBold; }
+                string color, text = Work.Tag(p, DateTime.Today, out color);
+                var tag = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 0, 6, 1), Margin = new Thickness(-1, 0, 0, 1), HorizontalAlignment = HorizontalAlignment.Left };
+                tag.SetResourceReference(Border.BackgroundProperty, "Field");
+                var words = new TextBlock { Text = text, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
+                words.SetResourceReference(TextBlock.ForegroundProperty, color); tag.Child = words;
+                var both = new StackPanel { Margin = new Thickness(10, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
+                both.Children.Add(tag); both.Children.Add(name);
+                Grid.SetColumn(both, 1); g.Children.Add(both);
+                var sw = new System.Windows.Controls.Primitives.ToggleButton { Style = (Style)res["Switch"], IsChecked = open, IsEnabled = !turningOff.Contains(p.Id), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, -5, 0),
+                    ToolTip = open ? "চালু আছে। বন্ধ করলে আর RAM খাবে না, লগইন আর ট্যাব থাকবে।" : "বন্ধ আছে, RAM খাচ্ছে না। চালু করতে চাপুন।" };
+                AutomationProperties.SetName(sw, p.Name + " চালু");
+                RoutedEventHandler flip = delegate { if (open) TurnOff(p); else Activate(p.Id); Dispatcher.BeginInvoke(new Action(RenderList)); };
+                sw.Checked += flip; sw.Unchecked += flip; sw.Click += (o, e) => e.Handled = true; // the row itself opens the profile
+                Grid.SetColumn(sw, 2); g.Children.Add(sw);
             }
             var b = new Button
             {
                 Style = (Style)res["Flat"], Content = g, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(data.Compact ? 5 : 8, 6, data.Compact ? 5 : 8, 6), Margin = new Thickness(0, 1, 0, 1),
-                ToolTip = p.Name + (index < 9 ? "  (Alt+" + (index + 1) + ")" : "") + (string.IsNullOrEmpty(p.Proxy) ? "" : "\nপ্রক্সি: " + p.Proxy)
+                Padding = new Thickness(data.Compact ? 5 : 8, 2, data.Compact ? 5 : 8, 2), Margin = new Thickness(0, 1, 0, 1), Height = RowHeight - 2,
+                ToolTip = p.Name + (index < 9 ? "  (Alt+" + (index + 1) + ")" : "") + "\n" + Work.Details(p, DateTime.Today) + (string.IsNullOrEmpty(p.Proxy) ? "" : "\nপ্রক্সি: " + p.Proxy)
             };
-            if (active) b.Background = Brush("#3B2F55");
-            if (active) g.Children.Add(new Border { Width = 4, CornerRadius = new CornerRadius(2), Background = Brush("#FF8A5B"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(data.Compact ? -6 : -9, 2, 0, 2) });
             AutomationProperties.SetName(b, p.Name);
             b.Click += delegate { Activate(p.Id); };
             b.ContextMenuOpening += delegate { b.ContextMenu = Menu(p); };
@@ -216,17 +286,19 @@ namespace OneDeck
             var m = new ContextMenu { Style = (Style)res["Menu"] };
             bool open = sessions.ContainsKey(p.Id);
             Item(m, open ? "দেখুন" : "খুলুন", delegate { Activate(p.Id); });
-            m.Items.Add(new Separator());
+            Item(m, "কাজের হিসাব ও দিন", delegate { EditWork(p); });
+            Item(m, "আজ কাজ হয়েছে", delegate { Work.Set(p, DateTime.Today); Changed(p.Id); Store.Save(data); Render(); }).IsEnabled = Work.Last(p) != DateTime.Today;
+            m.Items.Add(new Separator { Style = (Style)res["MenuLine"] });
             Item(m, "এক্সটেনশন যোগ করুন", delegate { OpenIn(p, "https://chromewebstore.google.com/category/extensions"); });
             Item(m, "VPN এক্সটেনশন খুঁজুন", delegate { OpenIn(p, "https://chromewebstore.google.com/search/VPN"); });
             Item(m, "প্রোফাইল সেটিংস ও প্রক্সি", delegate { EditProfile(p); });
-            m.Items.Add(new Separator());
+            m.Items.Add(new Separator { Style = (Style)res["MenuLine"] });
             int i = data.Profiles.IndexOf(p);
             Item(m, "উপরে নিন", delegate { Move(p, -1); }).IsEnabled = i > 0;
             Item(m, "নিচে নিন", delegate { Move(p, 1); }).IsEnabled = i < data.Profiles.Count - 1;
-            m.Items.Add(new Separator());
-            Item(m, "বন্ধ করুন", delegate { Session s; if (sessions.TryGetValue(p.Id, out s)) s.RequestClose(); }).IsEnabled = open;
-            Item(m, "বাকি সব বন্ধ করুন (পিসি হালকা হবে)", delegate { foreach (var s in sessions.Values.Where(x => x.Profile != p).ToList()) s.RequestClose(); }).IsEnabled = sessions.Keys.Any(x => x != p.Id);
+            m.Items.Add(new Separator { Style = (Style)res["MenuLine"] });
+            Item(m, "বন্ধ করুন", delegate { TurnOff(p); }).IsEnabled = open;
+            Item(m, "বাকি সব বন্ধ করুন (পিসি হালকা হবে)", delegate { foreach (var s in sessions.Values.Where(x => x.Profile != p).ToList()) TurnOff(s.Profile); }).IsEnabled = sessions.Keys.Any(x => x != p.Id);
             Item(m, "মুছে ফেলুন", delegate { DeleteProfile(p); });
             return m;
         }
@@ -290,14 +362,55 @@ namespace OneDeck
             finally { busy = false; Render(); }
         }
 
+        void EditWork(ProfileItem p)
+        {
+            if (busy) return;
+            bool all = false;
+            if (!Dialog(() => Dialogs.WorkRecord(this, res, p, out all))) return;
+            Changed(p.Id);
+            if (all) foreach (var x in data.Profiles) if (x.EveryDays != p.EveryDays) { x.EveryDays = p.EveryDays; Changed(x.Id); }
+            Store.Save(data); Render();
+        }
+
+        // A day counts as worked after a minute of real use, so a quick look does not move the date.
+        void CountWork()
+        {
+            if (shownDay != DateTime.Today) RenderList(); // past midnight: the tags change
+            var s = Active;
+            if (s == null || Work.Last(s.Profile) == DateTime.Today) return;
+            string key = s.Profile.Id + DateTime.Today.Ticks;
+            if (workKey != key) { workKey = key; worked = 0; }
+            if (Native.Idle() > 30 || !s.Windows.Contains(Native.GetForegroundWindow())) return;
+            if ((worked += timer.Interval.TotalSeconds) < 60) return;
+            Work.Set(s.Profile, DateTime.Today); Changed(s.Profile.Id); Store.Save(data); RenderList();
+        }
+        DateTime shownDay; string workKey; double worked;
+
+        // Closes one profile's browser so that it uses no memory. Its logins and tabs are there when it is opened again.
+        async void TurnOff(ProfileItem p)
+        {
+            Session s;
+            if (busy || !sessions.TryGetValue(p.Id, out s) || !turningOff.Add(p.Id)) return;
+            if (!data.Off.Contains(p.Id)) data.Off.Add(p.Id);
+            Store.Save(data); Render();
+            bool ok = await s.CloseAsync(5000);
+            turningOff.Remove(p.Id);
+            if (ok) { if (sessions.TryGetValue(p.Id, out s) && s.Exited) EndSession(p.Id); }
+            else if (!busy && !leaving) Activate(p.Id); // a page or a download is asking something: show it
+            Render();
+        }
+        readonly HashSet<string> turningOff = new HashSet<string>();
+
         // ---------- opening and switching ----------
 
         void Activate(string id)
         {
             var p = data.Profiles.FirstOrDefault(x => x.Id == id);
-            if (p == null || busy) return;
+            if (p == null || busy || turningOff.Contains(id)) return;
+            data.Off.Remove(id);
             if (updating.Contains(id)) { waitFor = id; Status(p.Name + " খুলছে", "অন্য পিসির নতুন লগইনগুলো আনছি..."); return; }
             waitFor = null;
+            ClosePeek();
             var old = Active;
             Session s;
             if (!sessions.TryGetValue(id, out s))
@@ -357,7 +470,7 @@ namespace OneDeck
         void RaiseBrowser()
         {
             var s = Active;
-            if (s == null || dialogOpen || s.Docked == IntPtr.Zero || Minimized) return;
+            if (s == null || dialogOpen || peekFrom != null || s.Docked == IntPtr.Zero || Minimized) return;
             if (!Native.IsAbove(hwnd, s.Docked)) return;
             // Windows refuses to put another program's window above the active one directly. Making it
             // always-on-top and straight back again leaves it first among the normal windows.
@@ -380,7 +493,7 @@ namespace OneDeck
         // The browser must never stay hidden, minimized or behind this window while this window is showing.
         void Uncover(Session s)
         {
-            if (s.Docked == IntPtr.Zero || dialogOpen || Minimized) return;
+            if (s.Docked == IntPtr.Zero || dialogOpen || peekFrom != null || Minimized) return;
             if (!Native.IsWindowVisible(s.Docked) || Native.IsIconic(s.Docked)) ShowActive(false);
             else if (Native.IsAbove(hwnd, s.Docked)) RaiseBrowser();
         }
@@ -434,9 +547,9 @@ namespace OneDeck
                 }
                 if (s.Docked != IntPtr.Zero && s.PendingUrl != null) { s.OpenUrl(s.PendingUrl); s.PendingUrl = null; }
                 if (isActive && s.Docked != IntPtr.Zero && !browserMoving && !Native.IsIconic(s.Docked)) Follow(false);
-                if (isActive) Uncover(s);
+                if (isActive) { FitExtras(s); Uncover(s); if (Fullscreen(s)) edge.Start(); }
             }
-            UpdateHotkeys();
+            UpdateHotkeys(); CountWork();
             // Notice when the user has switched the setting on.
             if (keepBtn.Visibility == Visibility.Visible && ++ticks % 8 == 0 && (Active == null || Active.KeepsLogins())) keepBtn.Visibility = Visibility.Collapsed;
         }
@@ -471,7 +584,13 @@ namespace OneDeck
             var s = Active;
             if (s == null || Minimized || !Native.HasCaption(s.Docked) || !Native.IsWindowVisible(s.Docked)) return; // no caption = fullscreen video
             if (!live && (DateTime.UtcNow - ownMove).TotalMilliseconds < 500) return;
-            if (Native.IsZoomed(s.Docked)) { ownMove = DateTime.UtcNow; Native.ShowWindowAsync(s.Docked, Native.SW_SHOWNOACTIVATE); ToggleMaximize(); return; }
+            if (Native.IsZoomed(s.Docked))
+            {
+                ownMove = DateTime.UtcNow; Native.ShowWindowAsync(s.Docked, Native.SW_SHOWNOACTIVATE);
+                // A profile whose browser opens maximized must not shrink an app that is maximized already.
+                if (normalRect == null || (DateTime.UtcNow - shownAt).TotalSeconds > 2) ToggleMaximize();
+                return;
+            }
             RECT v = Native.VisibleRect(s.Docked);
             if (v.Near(TargetRect(), 1)) return;
             if (v.Top < -20000 || (!live && (DateTime.UtcNow - shownAt).TotalSeconds < 2)) { Dock(); return; }
@@ -490,8 +609,52 @@ namespace OneDeck
             if (!live) Dock();
         }
 
+        // A second window of the same browser, maximized, would cover the list. It gets the space beside the list instead.
+        void FitExtras(Session s)
+        {
+            foreach (var h in s.Windows)
+            {
+                if (h == s.Docked || !Native.IsWindowVisible(h) || Native.IsIconic(h) || !Native.HasCaption(h)) continue;
+                if (Native.IsZoomed(h)) { unfitted.Add(h); Native.ShowWindowAsync(h, Native.SW_SHOWNOACTIVATE); }
+                else if (unfitted.Remove(h)) Native.PlaceVisible(h, TargetRect());
+            }
+        }
+
+        // ---------- the list over a fullscreen page (F11, video) ----------
+
+        bool Fullscreen(Session s) { return s != null && s.Docked != IntPtr.Zero && !Minimized && Native.IsWindowVisible(s.Docked) && !Native.IsIconic(s.Docked) && !Native.HasCaption(s.Docked); }
+
+        // Touching the left edge of the screen slides the list in; moving away hides it.
+        void EdgeTick()
+        {
+            var s = Active; bool full = Fullscreen(s);
+            if (!full && peekFrom == null) { edge.Stop(); return; }
+            Native.POINT c; Native.GetCursorPos(out c);
+            var m = Native.MonitorArea(full ? s.Docked : hwnd);
+            bool here = c.Y >= m.Top && c.Y < m.Bottom && c.X >= m.Left;
+            if (peekFrom != null) { if (!full || !(here && c.X < m.Left + SidebarPx + 30) && !dialogOpen && Mouse.Captured == null) ClosePeek(); }
+            else if (here && c.X <= m.Left + 1 && !dialogOpen && !busy && s.Windows.Contains(Native.GetForegroundWindow()))
+            {
+                RECT r; Native.GetWindowRect(hwnd, out r); peekFrom = r;
+                Native.ShowLeftPart(hwnd, SidebarPx);
+                Native.SetWindowPos(hwnd, new IntPtr(-1), m.Left, m.Top, m.Width, m.Height, Native.SWP_NOACTIVATE);
+            }
+        }
+
+        void ClosePeek()
+        {
+            if (peekFrom == null) return;
+            var r = peekFrom.Value; var s = Active;
+            Native.SetWindowPos(hwnd, new IntPtr(-2), r.Left, r.Top, r.Width, r.Height, Native.SWP_NOACTIVATE);
+            if (Fullscreen(s)) Native.SetWindowPos(hwnd, s.Docked, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            Native.ShowLeftPart(hwnd, 0);
+            peekFrom = null;
+            Dock(); RaiseBrowser();
+        }
+
         void ToggleMaximize()
         {
+            if (peekFrom != null) return;
             RECT t;
             if (normalRect == null) { RECT r; Native.GetWindowRect(hwnd, out r); normalRect = r; t = Native.WorkArea(hwnd); }
             else { t = normalRect.Value; normalRect = null; }
@@ -502,7 +665,7 @@ namespace OneDeck
         void OnDragBar(object sender, MouseButtonEventArgs e)
         {
             if (e.ClickCount == 2) { ToggleMaximize(); return; }
-            if (normalRect != null) return;
+            if (normalRect != null || peekFrom != null) return;
             DragMove();
         }
 
@@ -512,14 +675,18 @@ namespace OneDeck
             if (s == null || h == IntPtr.Zero || idObject != 0 || closing || busy) return;
             if (ev == Native.EVENT_SYSTEM_FOREGROUND)
             {
-                if (s.Docked == IntPtr.Zero || dialogOpen || !s.Windows.Contains(h)) return;
+                if (s.Docked == IntPtr.Zero || dialogOpen || peekFrom != null || !s.Windows.Contains(h)) return;
                 // Bring the sidebar up right behind the browser.
                 if (h != s.Docked) Native.SetWindowPos(s.Docked, h, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_ASYNC);
                 Native.SetWindowPos(hwnd, s.Docked, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
                 UpdateHotkeys();
                 return;
             }
-            if (h != s.Docked) return;
+            if (h != s.Docked)
+            {
+                if (ev == Native.EVENT_OBJECT_LOCATIONCHANGE && s.Windows.Contains(h) && (unfitted.Contains(h) || Native.IsZoomed(h))) FitExtras(s);
+                return;
+            }
             if (ev == Native.EVENT_SYSTEM_MOVESIZESTART) browserMoving = true;
             else if (ev == Native.EVENT_SYSTEM_MOVESIZEEND) { browserMoving = false; ownMove = DateTime.MinValue; Follow(false); }
             else if (ev == Native.EVENT_SYSTEM_MINIMIZESTART) WindowState = WindowState.Minimized;
@@ -757,7 +924,7 @@ namespace OneDeck
         {
             Task<Cloud.News> look = cloud == null ? null : Look();
             if (look != null) await Task.WhenAny(look, Task.Delay(1500));
-            string last = activeId == null && data.Profiles.Any(x => x.Id == data.LastId) ? data.LastId : null;
+            string last = activeId == null && data.Profiles.Any(x => x.Id == data.LastId) && !data.Off.Contains(data.LastId) ? data.LastId : null;
             bool newer = last != null && look != null && look.Status == TaskStatus.RanToCompletion && look.Result.Newer.Contains(last) && !data.Unsynced.Contains(last);
             var pull = newer ? Pull(look) : null;
             if (last != null) Activate(last); // waits by itself if newer logins are on their way
@@ -806,6 +973,7 @@ namespace OneDeck
             {
                 var b = await Task.Run(() => { var x = c.Fetch(id); Backup.Merge(x, p); return x; });
                 p.Name = b.Profile.Name; p.Color = b.Profile.Color; p.StartUrl = Store.CleanUrl(b.Profile.StartUrl) ?? ""; p.Proxy = Store.CleanProxy(b.Profile.Proxy) ?? "";
+                Work.Merge(b.Profile, p);
                 data.Seen[id] = sum;
             }
             finally
@@ -824,6 +992,7 @@ namespace OneDeck
             if (closing) return;
             e.Cancel = true;
             if (busy || leaving) return;
+            ClosePeek();
             RECT r; Native.GetWindowRect(hwnd, out r);
             if (normalRect != null) r = normalRect.Value;
             double k = VisualTreeHelper.GetDpi(this).DpiScaleX;

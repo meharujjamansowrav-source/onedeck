@@ -155,7 +155,7 @@ namespace OneDeck
                     var args = q < 0 ? new System.Collections.Specialized.NameValueCollection() : System.Web.HttpUtility.ParseQueryString(parts[1].Substring(q));
                     bool ours = args["state"] == state; // anything else is not the answer to this sign-in
                     string text = !ours ? "" : args["code"] != null ? "লগইন হয়েছে। এই ট্যাব বন্ধ করে OneDeck-এ ফিরে যান।" : "লগইন বাতিল হয়েছে।";
-                    byte[] body = Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>OneDeck</title><body style='font:20px Segoe UI,Nirmala UI;background:#17131F;color:#F1EDF7;display:grid;place-items:center;height:90vh'>" + text);
+                    byte[] body = Encoding.UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>OneDeck</title><body style='font:20px Segoe UI,Nirmala UI;background:#0B1726;color:#EAF5FF;display:grid;place-items:center;height:90vh'>" + text);
                     byte[] head = Encoding.ASCII.GetBytes("HTTP/1.1 " + (ours ? "200 OK" : "404 Not Found") + "\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: " + body.Length + "\r\n\r\n");
                     try { c.GetStream().Write(head, 0, head.Length); c.GetStream().Write(body, 0, body.Length); } catch (IOException) { }
                     if (!ours) continue;

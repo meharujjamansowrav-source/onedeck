@@ -20,6 +20,8 @@ namespace OneDeck
         public List<string> PendingExtensions { get; set; }
         // True until the first open, which is when the start page is shown.
         public bool Fresh { get; set; }
+        public string LastWork { get; set; }  // yyyy-MM-dd, see Work.cs
+        public int EveryDays { get; set; }    // due again after this many days; 0 = no reminder
         public ProfileItem() { PendingExtensions = new List<string>(); }
     }
 
@@ -32,11 +34,13 @@ namespace OneDeck
         public List<string> Deleted { get; set; }    // to be removed from Drive
         public Dictionary<string, string> Seen { get; set; } // profile id -> checksum of the Drive copy this PC last sent or fetched
         public string SyncError { get; set; }
+        public string Theme { get; set; }           // "white" or "dark"; null (dark) until chosen
         public int Left { get; set; }
         public int Top { get; set; }
         public int Width { get; set; }
         public int Height { get; set; }
-        public AppData() { Profiles = new List<ProfileItem>(); Unsynced = new List<string>(); Deleted = new List<string>(); Seen = new Dictionary<string, string>(); }
+        public List<string> Off { get; set; }       // switched off on this PC: not opened at startup
+        public AppData() { Off = new List<string>(); Profiles = new List<ProfileItem>(); Unsynced = new List<string>(); Deleted = new List<string>(); Seen = new Dictionary<string, string>(); }
     }
 
     public class BrowserInfo
@@ -44,6 +48,7 @@ namespace OneDeck
         public string Key { get; set; }
         public string Name { get; set; }
         public string Path { get; set; }
+        public override string ToString() { return Name; } // what the engine box shows
     }
 
     public static class Store
@@ -72,7 +77,10 @@ namespace OneDeck
         {
             string tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, Json().Serialize(d), new UTF8Encoding(false));
-            if (File.Exists(FilePath)) File.Replace(tmp, FilePath, FilePath + ".bak"); else File.Move(tmp, FilePath);
+            // Another program, such as a virus scanner, may be reading the file for a moment.
+            for (int tries = 1; ; tries++)
+                try { if (File.Exists(FilePath)) File.Replace(tmp, FilePath, FilePath + ".bak"); else File.Move(tmp, FilePath); return; }
+                catch (IOException) { if (tries == 5) throw; System.Threading.Thread.Sleep(40); }
         }
 
         public static JavaScriptSerializer Json()
