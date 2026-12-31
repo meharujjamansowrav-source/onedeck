@@ -118,34 +118,6 @@ namespace OneDeck
             return Show(s);
         }
 
-        // Sets the last day of work and how often the profile is due. True in all: the same number of days for every profile.
-        public static bool WorkRecord(Window owner, ResourceDictionary res, ProfileItem p, out bool all)
-        {
-            var s = Make(owner, res, p.Name + ": কাজের হিসাব", "সেভ করুন", "বাতিল");
-            s.Body.Children.Add(new TextBlock { Text = "প্রোফাইলটা এক মিনিট ব্যবহার করলে সেদিনের তারিখ নিজে থেকেই বসে যায়।", Foreground = Muted, TextWrapping = TextWrapping.Wrap, LineHeight = 22 });
-            var last = Work.Last(p);
-            Label(s, "শেষ কাজের তারিখ", "দিন-মাস-বছর, যেমন " + Work.Show(DateTime.Today) + "। খালি রাখলে হিসাব থাকবে না।");
-            var date = Input(s, new TextBox { Text = last == null ? "" : Work.Show(last.Value), CaretBrush = Get("Ink"), MaxLength = 10 }, "শেষ কাজের তারিখ");
-            Label(s, "কত দিন পরপর কাজ করবেন?", "যেমন ৭ দিলে নামের উপরে \"৫ দিন বাকি\" এভাবে দেখাবে। খালি রাখলে শুধু কত দিন আগে কাজ হয়েছে সেটা দেখাবে।");
-            var every = Input(s, new TextBox { Text = p.EveryDays > 0 ? Work.Bangla(p.EveryDays.ToString()) : "", CaretBrush = Get("Ink"), MaxLength = 3 }, "কত দিন পরপর");
-            var same = new CheckBox { Content = "সব প্রোফাইলে একই দিন রাখুন", Foreground = Get("Ink"), Margin = new Thickness(0, 14, 0, 0), VerticalContentAlignment = VerticalAlignment.Center };
-            s.Body.Children.Add(same);
-            s.Ok.Click += delegate
-            {
-                DateTime d = DateTime.Today; int n = 0;
-                string a = Work.Latin(date.Text.Trim()).Replace('/', '-').Replace('.', '-'), b = Work.Latin(every.Text.Trim());
-                if (a != "" && !DateTime.TryParseExact(a, "d-M-yyyy", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out d)) { Fail(s, "তারিখটা এভাবে লিখুন: " + Work.Show(DateTime.Today)); date.Focus(); return; }
-                if (a != "" && d > DateTime.Today) { Fail(s, "শেষ কাজের তারিখ আজকের পরে হতে পারে না।"); date.Focus(); return; }
-                if (b != "" && (!int.TryParse(b, out n) || n < 0 || n > 365)) { Fail(s, "দিনের সংখ্যা ১ থেকে ৩৬৫-এর মধ্যে দিন।"); every.Focus(); return; }
-                Work.Set(p, a == "" ? (DateTime?)null : d); p.EveryDays = n;
-                s.Win.DialogResult = true;
-            };
-            s.Win.Loaded += delegate { every.Focus(); every.SelectAll(); };
-            bool ok = Show(s);
-            all = ok && same.IsChecked == true;
-            return ok;
-        }
-
         public static string Password(Window owner, ResourceDictionary res, bool create)
         {
             return AskPassword(owner, res, create, create ? "ব্যাকআপের পাসওয়ার্ড দিন" : "ব্যাকআপের পাসওয়ার্ড", create ? "এগিয়ে যান" : "ফেরত আনুন",

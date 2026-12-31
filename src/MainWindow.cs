@@ -104,6 +104,7 @@ namespace OneDeck
             StateChanged += delegate { OnStateChanged(); };
             // Windows finishes stacking this window after the event, so raise the browser once more when that is done.
             Activated += delegate { RaiseBrowser(); Dispatcher.BeginInvoke(new Action(AfterActivated), DispatcherPriority.ApplicationIdle); };
+            Deactivated += delegate { if (calendar != null) calendar.IsOpen = false; };
             Closing += OnClosing;
             timer.Tick += delegate { Tick(); };
             edge.Tick += delegate { EdgeTick(); };
@@ -254,10 +255,11 @@ namespace OneDeck
                 var name = new TextBlock { Text = p.Name, TextTrimming = TextTrimming.CharacterEllipsis };
                 if (active) { name.SetResourceReference(TextBlock.ForegroundProperty, "Ink"); name.FontWeight = FontWeights.SemiBold; }
                 string color, text = Work.Tag(p, DateTime.Today, out color);
-                var tag = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 0, 6, 1), Margin = new Thickness(-1, 0, 0, 1), HorizontalAlignment = HorizontalAlignment.Left };
-                tag.SetResourceReference(Border.BackgroundProperty, "Field");
-                var words = new TextBlock { Text = text, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
-                words.SetResourceReference(TextBlock.ForegroundProperty, color); tag.Child = words;
+                var words = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
+                words.SetResourceReference(TextBlock.ForegroundProperty, color);
+                var tag = new Button { Style = (Style)res["Tag"], Content = words, Margin = new Thickness(-1, -4, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, ToolTip = Work.Details(p, DateTime.Today) + "\nতারিখ বদলাতে চাপুন" };
+                AutomationProperties.SetName(tag, p.Name + " কাজের হিসাব");
+                tag.Click += (o, e) => { e.Handled = true; OpenCalendar(p, tag); };
                 var both = new StackPanel { Margin = new Thickness(10, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
                 both.Children.Add(tag); both.Children.Add(name);
                 Grid.SetColumn(both, 1); g.Children.Add(both);
@@ -276,17 +278,17 @@ namespace OneDeck
             };
             AutomationProperties.SetName(b, p.Name);
             b.Click += delegate { Activate(p.Id); };
-            b.ContextMenuOpening += delegate { b.ContextMenu = Menu(p); };
-            b.ContextMenu = Menu(p);
+            b.ContextMenuOpening += delegate { b.ContextMenu = Menu(p, b); };
+            b.ContextMenu = Menu(p, b);
             return b;
         }
 
-        ContextMenu Menu(ProfileItem p)
+        ContextMenu Menu(ProfileItem p, FrameworkElement row)
         {
             var m = new ContextMenu { Style = (Style)res["Menu"] };
             bool open = sessions.ContainsKey(p.Id);
             Item(m, open ? "দেখুন" : "খুলুন", delegate { Activate(p.Id); });
-            Item(m, "কাজের হিসাব ও দিন", delegate { EditWork(p); });
+            Item(m, "কাজের হিসাব ও দিন", delegate { Dispatcher.BeginInvoke(new Action(() => OpenCalendar(p, row)), DispatcherPriority.Background); }); // once this menu is gone
             Item(m, "আজ কাজ হয়েছে", delegate { Work.Set(p, DateTime.Today); Changed(p.Id); Store.Save(data); Render(); }).IsEnabled = Work.Last(p) != DateTime.Today;
             m.Items.Add(new Separator { Style = (Style)res["MenuLine"] });
             Item(m, "এক্সটেনশন যোগ করুন", delegate { OpenIn(p, "https://chromewebstore.google.com/category/extensions"); });
@@ -362,15 +364,32 @@ namespace OneDeck
             finally { busy = false; Render(); }
         }
 
-        void EditWork(ProfileItem p)
+        void OpenCalendar(ProfileItem p, FrameworkElement at)
         {
-            if (busy) return;
-            bool all = false;
-            if (!Dialog(() => Dialogs.WorkRecord(this, res, p, out all))) return;
-            Changed(p.Id);
-            if (all) foreach (var x in data.Profiles) if (x.EveryDays != p.EveryDays) { x.EveryDays = p.EveryDays; Changed(x.Id); }
-            Store.Save(data); Render();
+            // The click that closes the calendar must not open it again right away.
+            if (busy || (calendarOf == p.Id && (calendar != null || (DateTime.UtcNow - calendarClosed).TotalMilliseconds < 300))) { if (calendar != null) calendar.IsOpen = false; return; }
+            if (calendar != null) calendar.IsOpen = false;
+            if (!at.IsDescendantOf(this)) at = list; // the list was drawn anew meanwhile
+            bool touched = false;
+            var view = new WorkCalendar(this, at.TransformToAncestor(this).TransformBounds(new Rect(at.RenderSize)), data.Compact, res, p,
+                delegate { touched = true; Changed(p.Id); RenderList(); },
+                delegate { touched = true; foreach (var x in data.Profiles) if (x.EveryDays != p.EveryDays) { x.EveryDays = p.EveryDays; Changed(x.Id); } RenderList(); });
+            var open = calendar = view.Popup; calendarOf = p.Id;
+            open.Closed += delegate
+            {
+                if (calendar == open) { calendar = null; calendarClosed = DateTime.UtcNow; }
+                if (touched) Store.Save(data);
+                if (view.Finished) Dispatcher.BeginInvoke(new Action(BackToPage), DispatcherPriority.ApplicationIdle);
+            };
+            open.IsOpen = true;
         }
+        // After a date is picked the user can go on typing in the page.
+        void BackToPage()
+        {
+            var s = Active;
+            if (s != null && s.Docked != IntPtr.Zero && calendar == null && !dialogOpen && !Minimized && IsActive) Native.SetForegroundWindow(s.Docked);
+        }
+        System.Windows.Controls.Primitives.Popup calendar; string calendarOf; DateTime calendarClosed;
 
         // A day counts as worked after a minute of real use, so a quick look does not move the date.
         void CountWork()

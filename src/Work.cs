@@ -25,7 +25,6 @@ namespace OneDeck
         }
 
         public static string Bangla(string s) { return new string(s.Select(c => c >= '0' && c <= '9' ? (char)(c - '0' + '০') : c).ToArray()); }
-        public static string Latin(string s) { return new string(s.Select(c => c >= '০' && c <= '৯' ? (char)(c - '০' + '0') : c).ToArray()); }
         public static string Show(DateTime d) { return Bangla(d.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture)); }
 
         public static string Ago(int days) { return days <= 0 ? "আজ কাজ হয়েছে" : days == 1 ? "গতকাল কাজ হয়েছে" : Bangla(days.ToString()) + " দিন আগে কাজ"; }
@@ -35,7 +34,7 @@ namespace OneDeck
         {
             color = "Muted";
             var last = Last(p);
-            if (last == null) return "কাজের হিসাব নেই";
+            if (last == null) return "তারিখ দিন";
             int days = Math.Max(0, (today - last.Value).Days);
             if (p.EveryDays <= 0) return Ago(days);
             int left = p.EveryDays - days;
